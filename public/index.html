@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>City Cargo - Book Tempo & Pickup</title>
+    <style>
+      :root {
+        color-scheme: light;
+        font-family: Inter, system-ui, sans-serif;
+      }
+      body {
+        margin: 0;
+        background: #f4f7fb;
+        color: #1a2333;
+      }
+      .container {
+        max-width: 1100px;
+        margin: 0 auto;
+        padding: 2rem 1rem 4rem;
+      }
+      h1 { margin: 0 0 .25rem; }
+      .subtitle { color: #516079; margin-bottom: 1.5rem; }
+      .grid {
+        display: grid;
+        grid-template-columns: 1.2fr .8fr;
+        gap: 1rem;
+      }
+      @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+      .card {
+        background: white;
+        border: 1px solid #dde5f1;
+        border-radius: 14px;
+        padding: 1rem;
+      }
+      .fields { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+      .field-full { grid-column: 1/-1; }
+      input, select, button, textarea {
+        width: 100%; padding: .7rem .8rem; border-radius: 10px; border: 1px solid #c7d3e6;
+        font: inherit; box-sizing: border-box;
+      }
+      button { border: 0; cursor: pointer; font-weight: 600; background: #0f62fe; color: white; }
+      button.secondary { background: #edf2ff; color: #0f367e; }
+      .pill { display: inline-block; padding: .2rem .55rem; border-radius: 999px; background: #ebf2ff; color: #1348b2; font-size: .8rem; }
+      .booking { border: 1px solid #e2e8f4; border-radius: 10px; padding: .75rem; margin-top: .75rem; }
+      .row { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; }
+      .muted { color: #63718a; font-size: .9rem; }
+      #quoteResult strong { font-size: 1.2rem; }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <h1>City Cargo</h1>
+      <div class="subtitle">Book tempos & pickups on-demand with transparent fares and digital tracking.</div>
+
+      <div class="grid">
+        <section class="card">
+          <h3>Create Booking</h3>
+          <form id="bookingForm" class="fields">
+            <input required name="customerName" placeholder="Customer name" />
+            <input required name="customerPhone" placeholder="Phone number" />
+            <input required name="pickup" class="field-full" placeholder="Pickup address" />
+            <input required name="dropoff" class="field-full" placeholder="Drop-off address" />
+            <select required name="vehicleTypeId" id="vehicleTypeId"></select>
+            <input required type="number" min="1" step="0.5" name="distanceKm" placeholder="Distance (km)" />
+            <input type="number" min="0" name="helpers" placeholder="Helpers needed" />
+            <input type="number" min="0" name="floors" placeholder="Floors / stairs handling" />
+            <textarea class="field-full" name="notes" placeholder="Items (sofa, fridge, boxes...) and special instructions"></textarea>
+            <button type="button" class="secondary" id="getQuoteBtn">Get Fare Quote</button>
+            <button type="submit">Confirm Booking</button>
+          </form>
+          <p id="quoteResult" class="muted"></p>
+        </section>
+
+        <aside class="card">
+          <h3>Nearby Drivers</h3>
+          <div id="drivers" class="muted">Loading...</div>
+        </aside>
+      </div>
+
+      <section class="card" style="margin-top: 1rem;">
+        <div class="row">
+          <h3 style="margin:0;">Live Bookings</h3>
+          <button id="refreshBookings" class="secondary" style="width:auto;">Refresh</button>
+        </div>
+        <div id="bookings" class="muted">No bookings yet.</div>
+      </section>
+    </div>
+
+    <script>
+      const vehicleTypeSelect = document.getElementById('vehicleTypeId');
+      const form = document.getElementById('bookingForm');
+      const quoteResult = document.getElementById('quoteResult');
+      const bookingsEl = document.getElementById('bookings');
+      const driversEl = document.getElementById('drivers');
+
+      async function loadVehicleTypes() {
+        const types = await fetch('/api/vehicle-types').then((r) => r.json());
+        vehicleTypeSelect.innerHTML = types.map((t) => `<option value="${t.id}">${t.label} · up to ${t.capacityKg}kg</option>`).join('');
+      }
+
+      async function loadDrivers() {
+        const vehicleType = vehicleTypeSelect.value;
+        const drivers = await fetch(`/api/drivers/nearby?vehicleType=${vehicleType}`).then((r) => r.json());
+        if (!drivers.length) {
+          driversEl.innerHTML = 'No drivers online for this vehicle class';
+          return;
+        }
+        driversEl.innerHTML = drivers.map((d) => `<div class="booking"><div><strong>${d.name}</strong></div><div class="muted">ETA ${d.etaMin} min · ⭐ ${d.rating}</div></div>`).join('');
+      }
+
+      function formJson() {
+        const fd = new FormData(form);
+        const payload = Object.fromEntries(fd.entries());
+        payload.distanceKm = Number(payload.distanceKm);
+        payload.helpers = Number(payload.helpers || 0);
+        payload.floors = Number(payload.floors || 0);
+        return payload;
+      }
+
+      async function getQuote() {
+        const payload = formJson();
+        const response = await fetch('/api/quotes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          quoteResult.textContent = data.error || 'Unable to quote';
+          return;
+        }
+        quoteResult.innerHTML = `Estimated Fare: <strong>₹${data.total}</strong> <span class="pill">Surge x${data.surgeMultiplier}</span>`;
+      }
+
+      async function loadBookings() {
+        const bookings = await fetch('/api/bookings').then((r) => r.json());
+        if (!bookings.length) {
+          bookingsEl.textContent = 'No bookings yet.';
+          return;
+        }
+
+        bookingsEl.innerHTML = bookings.map((b) => `
+          <div class="booking">
+            <div class="row"><strong>${b.id}</strong> <span class="pill">${b.status}</span></div>
+            <div>${b.pickup} → ${b.dropoff}</div>
+            <div class="muted">${b.customerName} · ${b.customerPhone}</div>
+            <div class="muted">${b.assignedDriver ? `Driver: ${b.assignedDriver.name} (ETA ${b.assignedDriver.etaMin}m)` : 'Waiting for assignment'}</div>
+            <div class="row"><strong>₹${b.fare.total}</strong>
+              <select data-id="${b.id}" class="statusSelect" style="max-width:220px;">
+                <option value="driver_arriving">Driver Arriving</option>
+                <option value="in_transit">In Transit</option>
+                <option value="completed">Completed</option>
+                <option value="cancelled">Cancelled</option>
+              </select>
+            </div>
+          </div>
+        `).join('');
+
+        document.querySelectorAll('.statusSelect').forEach((el) => {
+          el.addEventListener('change', async (e) => {
+            await fetch(`/api/bookings/${e.target.dataset.id}/status`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ status: e.target.value })
+            });
+            loadBookings();
+          });
+        });
+      }
+
+      vehicleTypeSelect.addEventListener('change', loadDrivers);
+      document.getElementById('getQuoteBtn').addEventListener('click', getQuote);
+      document.getElementById('refreshBookings').addEventListener('click', loadBookings);
+
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const payload = formJson();
+        const response = await fetch('/api/bookings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await response.json();
+        if (!response.ok) {
+          alert(data.error || 'Unable to create booking');
+          return;
+        }
+        form.reset();
+        quoteResult.textContent = `Booking ${data.id} created. Final fare ₹${data.fare.total}.`;
+        await loadBookings();
+      });
+
+      (async function init() {
+        await loadVehicleTypes();
+        await loadDrivers();
+        await loadBookings();
+      })();
+    </script>
+  </body>
+</html>
